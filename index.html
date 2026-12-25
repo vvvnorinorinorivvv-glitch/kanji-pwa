@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>手書き漢字検索</title><link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1e3c8c">
+<style>*{box-sizing:border-box}body{margin:0;font-family:sans-serif;background:#f4f6fb;color:#222;text-align:center}
+h1{font-size:20px;margin:14px 0 4px}p{margin:0 0 10px;color:#555;font-size:13px}
+#pad{background:#fff;border:2px solid #1e3c8c;border-radius:12px;touch-action:none;width:min(92vw,420px);height:min(92vw,420px)}
+button{font-size:16px;padding:10px 22px;margin:10px 4px;border:0;border-radius:10px;background:#1e3c8c;color:#fff}
+button.sub{background:#888}#result{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:6px 12px 30px;max-width:560px;margin:auto}
+.cand{width:64px;height:72px;background:#fff;border:1px solid #ccd;border-radius:10px;font-size:38px;line-height:56px;cursor:pointer}
+.cand small{display:block;font-size:11px;line-height:12px;color:#777}
+#picked{font-size:15px;min-height:22px;color:#1e3c8c;font-weight:bold}#detail{max-width:420px;margin:8px auto;background:#fff;border:1px solid #ccd;border-radius:12px;padding:12px;display:none}#detail .big{font-size:64px;line-height:1}#detail div{margin:4px 0;font-size:15px}</style></head>
+<body><h1>手書き漢字検索</h1><p>枠の中に漢字を書いてね（広告なし・オフライン対応）</p>
+<canvas id="pad" width="420" height="420"></canvas>
+<div><button id="search">検索</button><button id="undo" class="sub">一画戻す</button><button id="clear" class="sub">消す</button></div>
+<div id="picked"></div><div id="detail"></div><div id="result"></div>
+<script src="data.js"></script><script src="dict.js"></script>
+<script>
+const cv=document.getElementById('pad'),ctx=cv.getContext('2d');
+let strokes=[],cur=null,DATA=null;
+ctx.lineWidth=10;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#222';
+function pos(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*420/r.width,(e.clientY-r.top)*420/r.height]}
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);cur=[pos(e)]});
+cv.addEventListener('pointermove',e=>{if(!cur)return;const p=pos(e);ctx.beginPath();ctx.moveTo(cur[cur.length-1][0],cur[cur.length-1][1]);ctx.lineTo(p[0],p[1]);ctx.stroke();cur.push(p)});
+cv.addEventListener('pointerup',()=>{if(cur&&cur.length>1)strokes.push(cur);cur=null});
+function redraw(){ctx.clearRect(0,0,420,420);for(const s of strokes){ctx.beginPath();ctx.moveTo(s[0][0],s[0][1]);for(const p of s)ctx.lineTo(p[0],p[1]);ctx.stroke()}}
+document.getElementById('clear').onclick=()=>{strokes=[];redraw();document.getElementById('result').innerHTML='';document.getElementById('picked').textContent=''};
+document.getElementById('undo').onclick=()=>{strokes.pop();redraw()};
+function resample(pts,n){n=n||12;const d=[0];for(let i=1;i<pts.length;i++)d.push(d[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+const total=d[d.length-1]||1,out=[];let j=0;
+for(let k=0;k<n;k++){const t=total*k/(n-1);while(j<d.length-2&&d[j+1]<t)j++;const seg=(d[j+1]-d[j])||1,r=(t-d[j])/seg;
+out.push([pts[j][0]+(pts[j+1][0]-pts[j][0])*r,pts[j][1]+(pts[j+1][1]-pts[j][1])*r])}return out}
+function normalize(ss){let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+for(const s of ss)for(const p of s){minx=Math.min(minx,p[0]);miny=Math.min(miny,p[1]);maxx=Math.max(maxx,p[0]);maxy=Math.max(maxy,p[1])}
+const scale=100/Math.max(maxx-minx,maxy-miny,1),ox=(109-(maxx-minx)*scale)/2,oy=(109-(maxy-miny)*scale)/2;
+return ss.map(s=>resample(s).map(p=>[(p[0]-minx)*scale+ox,(p[1]-miny)*scale+oy]))}
+async function load(){if(!DATA)DATA=window.KANJI_DATA}
+document.getElementById('search').onclick=async()=>{if(!strokes.length)return;await load();
+const user=normalize(strokes),n=user.length,scores=[];
+for(const ch in DATA){const tpl=DATA[ch];if(Math.abs(tpl.length-n)>2)continue;
+const m=Math.min(n,tpl.length);let sum=0;
+for(let i=0;i<m;i++)for(let k=0;k<12;k++){const dx=user[i][k][0]-tpl[i][k*2],dy=user[i][k][1]-tpl[i][k*2+1];sum+=Math.hypot(dx,dy)}
+scores.push([sum/(m*12)+Math.abs(tpl.length-n)*14,ch,tpl.length])}
+scores.sort((a,b)=>a[0]-b[0]);const box=document.getElementById('result');box.innerHTML='';
+for(const item of scores.slice(0,24)){const ch=item[1],count=item[2];
+const div=document.createElement('div');div.className='cand';div.innerHTML=ch+'<small>'+count+'画</small>';
+div.onclick=async()=>{const d=(window.KANJI_DICT||{})[ch]||[[],[],[],'','','',[]];
+const det=document.getElementById('detail');det.style.display='block';
+const grade=(d[4]&&d[4]<='6')?('小'+d[4]+'年'):(d[4]==='8'?'常用漢字':'');
+const jlpt=d[5]?('旧JLPT '+d[5]+'級'):'';
+det.innerHTML='<div class="big">'+ch+'</div><div>'+count+'画'
++(d[3]?'　部首：'+d[3]+'部':'')+(grade?'　'+grade:'')+(jlpt?'　'+jlpt:'')+'</div>'
++(d[0].length?'<div>音読み：'+d[0].join('・')+'</div>':'')
++(d[1].length?'<div>訓読み：'+d[1].join('・')+'</div>':'')
++(d[2].length?'<div>意味（英）：'+d[2].join(', ')+'</div>':'')
++'<div>書き順</div><canvas id="anim" width="160" height="160" style="background:#fafafa;border:1px solid #dde;border-radius:8px"></canvas>'
++'<div><button id="replay" class="sub" style="padding:6px 16px;font-size:14px">もう一度</button></div>'
++(d[6]&&d[6].length?'<div style="text-align:left">熟語例<br>'+d[6].map(w=>'・'+w[0]+'【'+w[1]+'】'+w[2]).join('<br>')+'</div>':'');
+function play(){const ac=document.getElementById('anim');if(!ac)return;const a=ac.getContext('2d');
+const tpl=(window.KANJI_DATA||{})[ch]||[];let si=0;
+a.lineWidth=5;a.lineCap='round';a.lineJoin='round';a.strokeStyle='#1e3c8c';
+function drawStroke(){if(si>=tpl.length)return;const s=tpl[si];let k=0;
+const timer=setInterval(()=>{if(k>=11){clearInterval(timer);si++;setTimeout(drawStroke,180);return}
+a.beginPath();a.moveTo(s[k*2]*160/109,s[k*2+1]*160/109);a.lineTo(s[k*2+2]*160/109,s[k*2+3]*160/109);a.stroke();k++},45)}
+a.clearRect(0,0,160,160);drawStroke()}
+document.getElementById('replay').onclick=play;play();
+document.getElementById('picked').textContent='「'+ch+'」をコピーしました';try{await navigator.clipboard.writeText(ch)}catch(e){}};
+box.appendChild(div)}};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+load();
+</script></body></html>
